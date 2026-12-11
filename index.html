@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" type="text/css" href="style.css">
+    <title>chat</title>
+    <script src="JS/sidebar-left.js" defer></script>
+    <script src="JS/main.js" defer></script>
+</head>
+<body>
+    <!-- Главный контейнер приложения -->
+    <div class="messenger-app">
+
+    <!-- ЛЕВАЯ КОЛОНКА (Навигация и чаты) -->
+    <aside class="sidebar-left" aria-label="Боковая панель навигации">
+        <!-- Панель с иконками -->
+        <nav class="icon-bar" aria-label="Главное меню">
+        <!-- Иконки -->
+        <div class="icon-menu"> 
+            <a href="#"><p class="badge">1</p><img src="images/Chat.png" alt="чат">
+                
+            </a>
+            <a href="#"><img src="images/Unread messages.png" alt="папки"></a>
+            <a href="#"><img src="images/PS Controller.png" alt="игры"></a>
+            <a href="#"><img src="images/Portable Speaker.png" alt="динамик"></a>
+            <a href="#"><img src="images/Documents.png" alt="файлы"></a>
+        </div>
+         <div class="dropdown">
+            <button id="dropdownBtn" class="dropdown-btn"><img src="images/More.png" alt="троеточие"></button>
+            <div id="dropdownMenu" class="dropdown-menu">
+                <a href="#" class="dropdown-item" data-value="action1">Детали чата</a>
+                <a href="#" class="dropdown-item" data-value="action2">Выход</a>   <!--или вход-->
+            </div>
+            </div>
+        </nav>
+
+        <div class="chat-sidebar-content">
+        <!-- Профиль пользователя -->
+        <div class="user-profile">
+            <img src="images/томас.jpg" alt="Аватар" class="avatar-h">
+            <div class="user-profile-info">
+                <h2>Томас</h2>
+                <span class="status-h status-online"></span>
+                <span>online</span>
+            </div>
+        </div>
+
+        <!-- Список чатов -->
+        <nav class="list" aria-label="Список диалогов">
+            <ul class="chat-list">
+            <li class="chat-item active">
+                <img src="images/андре.jpg" alt="Аватар Андре" class="avatar">
+                <span class="status status-online"></span>
+                <div class="chat-info">
+                    <h3>Андре</h3>
+                    <p>Ну, я планирую организ...</p>
+                </div>
+            </li>
+            <li class="chat-item ">
+                <img src="images/андре.jpg" alt="Аватар Андре" class="avatar">
+                <span class="status status-online"></span>
+                <div class="chat-info">
+                    <h3>Андре</h3>
+                    <p>Ну, я планирую организ...</p>
+                </div>
+            </li>
+            <li class="chat-item">...Кенни...</li>
+            <!-- и т.д. -->
+            </ul>
+        </nav>
+        </div>
+    </aside>
+
+    <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА (Активный чат) -->
+    <main class="chat-main">
+        <!-- Шапка чата -->
+        <header class="chat-header">
+            <div class="chat-header-avatar">
+                <img src="images/андре.jpg" alt="Андре">
+                <h1>Андре</h1>
+            </div>
+            <div class="chat-controls">
+                <img src="images/Video Call.png" alt="Видио">
+                <img src="images/Ringer Volume.png" alt="Звонок">
+                <img src="images/Gallery.png" alt="Галерея"> 
+                <img src="images/Files.png" alt="Файл">
+            </div>
+            <div class="group-avatars">
+                <img src="images/кенни.jpg" alt="аватар участника">
+                <img src="images/андре.jpg" alt="аватар участника">
+                <span>+8</span>
+            </div>
+        </header>
+
+        <!-- Лента сообщений -->
+        <div class="message-feed" aria-live="polite">
+            
+            <div class="message incoming">
+                <img src="images/андре.jpg" alt="аватар">
+                <p>Привет! Я планирую организовать вечеринку в ближайшее время. Что ты думаешь об этом?</p>
+                <div class="message-reaction"></div>
+            </div>    
+            <div class="message outgoing">
+                <img src="images/томас.jpg" alt="аватар">
+                <p>Привет. Звучит здорово! Когда это будет?</p>
+                <div class="message-reaction"></div>
+            </div>
+            <div class="message incoming">
+                <img src="images/андре.jpg" alt="аватар">
+                <p>Я еще не определился со временем, но скорее всего это будет на выходных.</p>
+                <div class="message-reaction"></div>
+            </div>
+             <div class="message outgoing" data-id="msg-3">
+                <img src="images/томас.jpg" alt="аватар">
+                <p>Может быть, мы можем пригласить музыкантов или диджеев. Также заказать пиццу и другие закуски?</p>
+                <div class="message-reaction"></div>
+            </div>
+            <div class="message incoming">
+                <img src="images/андре.jpg" alt="аватар">
+                <p>Отличная идея! И по поводу еды, я узнаю где можно заказать отличную пиццу.</p>
+                <div class="message-reaction"></div>
+            </div>
+
+            
+        </div>
+
+        <footer class="message-input-area">
+        <form action="/send" method="post" class="input-form">
+            <input type="text" placeholder="Написать..." aria-label="Текст сообщения">
+            <button type="submit" aria-label="Отправить"><img src="images/Sent.png" alt="отправить"></button>
+        
+        </form>
+        <button class="Paperclip" type="button" aria-label="Прикрепить файл">
+            <img src="images/Paperclip.png" alt="скрепка">
+        </button>
+        </footer>
+    </main>
+    <!-- Всплывающее окно с реакциями (скрыто по умолчанию) -->
+    <div id="reaction-picker" class="reaction-picker">
+    <span class="emoji" data-emoji="👍">👍</span>
+    <span class="emoji" data-emoji="❤️">❤️</span>
+    <span class="emoji" data-emoji="😂">😂</span>
+    <span class="emoji" data-emoji="🔥">🔥</span>
+    <span class="emoji" data-emoji="👌">👌</span>
+    </div>
+    <!-- ПРАВАЯ КОЛОНКА (Детали чата) -->
+    <aside class="sidebar-right" aria-label="Детали текущего чата">
+        <header class="details-header">
+            <h2>Детали чата</h2>
+            <button aria-label="Закрыть панель">X</button>
+        </header>
+
+        <!-- Блок Медиа -->
+        <section class="chat-media" aria-labelledby="media-title">
+            <a href="#" id="media-title">Медиа</a>
+            <div class="media-grid">
+                <!-- здесь должны отображаться фотографии которыти обменивались в чате к количестве последние 9 фотографий-->
+                <img src="images/media1.jpg" alt="медиа">
+                <img src="images/media2.jpg" alt="медиа">
+                <img src="images/media3.jpg" alt="медиа">
+                <img src="images/media4.jpg" alt="медиа">
+                <img src="images/media5.jpg" alt="медиа">
+                <img src="images/media6.jpg" alt="медиа">
+                <img src="images/media7.jpg" alt="медиа">
+                <img src="images/media8.jpg" alt="медиа">
+                <img src="images/media9.jpg" alt="медиа">
+            </div>
+        </section>
+
+        <!-- Блок Аудио -->
+        <section class="chat-audio" aria-labelledby="audio-title">
+        <a href="#" id="audio-title">Аудио</a>
+        <ul class="audio-list">
+            <!-- здесь должны отображаться aудиофайлы которыти обменивались в чате к количестве последние 4 файла-->
+            <li><button></button>Broken Memories</li>
+            <li><button></button>Internet Dreams</li>
+            <li><button></button>HOLD UP</li>
+            <li><button></button>Hardlove Prism</li>
+        </ul>
+        </section>
+
+        <!-- Блок Настроек -->
+        <section class="setting-group" aria-labelledby="settings-title">
+            <h3 id="settings-title">Настройки чата</h3>
+            <div class="theme-selector">
+                <p >Сменить тему:</p>
+                <button class="color-circle dark" type="button" aria-label="Тёмная тема"></button>
+                <button class="color-circle blue" type="button" aria-label="Голубая тема"></button>
+                <button class="color-circle peach" type="button" aria-label="Персиковая тема"></button>
+            </div>
+
+            <div class="notification">
+                <p>Убрать уведомления:</p>
+                <div class="notification-buttons">
+                    <div>
+                        <button type="button">1 час</button>
+                        <button type="button">1 неделя</button>
+                    </div>
+                    <div>
+                        <button type="button">1 год</button>
+                        <button type="button">Навсегда</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </aside>
+    </div>
+</body>
+</html>
