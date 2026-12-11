@@ -35,3 +35,15 @@ try {
         echo json_encode(['error' => $e->getMessage()]);
     }
 }
+
+// После проверки авторизации добавьте:
+$stmt = $pdo->prepare("
+    SELECT 1 FROM conversation_participants 
+    WHERE conversation_id = :conv AND user_id = :user
+");
+$stmt->execute(['conv' => $convId, 'user' => (int)$_SESSION['user_id']]);
+if (!$stmt->fetch()) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Вы не участник этого чата']);
+    exit;
+}

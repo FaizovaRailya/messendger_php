@@ -3,12 +3,9 @@ session_start();
 require_once 'config.php';
 require_once 'includes/db_queries.php';
 
-
-
 // ===== ОБРАБОТКА ВХОДА =====
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_user'])) {
     $loginId = (int) $_POST['login_user'];
-    // Проверяем, что такой пользователь существует
     $stmt = $pdo->prepare("SELECT id FROM users WHERE id = :id");
     $stmt->execute(['id' => $loginId]);
     if ($stmt->fetch()) {
@@ -20,7 +17,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login_user'])) {
 
 // ===== ОБРАБОТКА ВЫХОДА =====
 if (isset($_GET['action']) && $_GET['action'] === 'logout') {
-    // Перед уничтожением сессии — ставим offline
     if (isset($_SESSION['user_id'])) {
         $stmt = $pdo->prepare("UPDATE users SET is_online = 0 WHERE id = :id");
         $stmt->execute(['id' => (int) $_SESSION['user_id']]);
@@ -33,11 +29,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'logout') {
 // ===== ПОЛУЧАЕМ ТЕКУЩЕГО ПОЛЬЗОВАТЕЛЯ =====
 $currentUser = null;
 if (isset($_SESSION['user_id'])) {
-    // Пока сессия активна — пользователь "в сети"
+    // Пока сессия активна — "в сети"
     $stmt = $pdo->prepare("UPDATE users SET is_online = 1 WHERE id = :id");
     $stmt->execute(['id' => (int) $_SESSION['user_id']]);
 
-    // Теперь читаем уже обновлённые данные
+    // Читаем уже обновлённые данные
     $stmt = $pdo->prepare("SELECT * FROM users WHERE id = :id");
     $stmt->execute(['id' => (int) $_SESSION['user_id']]);
     $currentUser = $stmt->fetch();
@@ -49,10 +45,10 @@ if (isset($_SESSION['user_id'])) {
     }
 }
 
-// ===== СПИСОК ВСЕХ ПОЛЬЗОВАТЕЛЕЙ (для экрана логина) =====
+// ===== СПИСОК ВСЕХ ПОЛЬЗОВАТЕЛЕЙ =====
 $allUsers = $pdo->query("SELECT id, username FROM users ORDER BY id")->fetchAll();
 
-// ===== КАРТА АВАТАРОВ (image-пути соответствуют файлам в /images) =====
+// ===== КАРТА АВАТАРОВ =====
 $userAvatarMap = [
     1 => 'images/томас.jpg',
     2 => 'images/кира.jpg',
@@ -62,62 +58,113 @@ $userAvatarMap = [
     6 => 'images/сандра.jpg',
 ];
 
-// ===== СПИСОК ЧАТОВ И АКТИВНЫЙ ЧАТ =====
-$chats = [];
-$activeChatId = null;
-$messages = [];
-$last_media = [];
-$last_audio = [];
-$all_media = [];
-$all_audio = [];
-$attachmentsByMessage = [];
-$peerName = 'Выберите чат';
-$peerAvatar = 'images/андре.jpg';
+// ===== ИНИЦИАЛИЗАЦИЯ ВСЕХ ПЕРЕМЕННЫХ (для HTML ниже) =====
+$chats                    = [];
+$activeChatId             = null;
+$activeChat               = null;
+$showChatOnMobile         = false;
+$messages                 = [];
+$last_media               = [];
+$last_audio               = [];
+$all_media                = [];
+$all_audio                = [];
+$attachmentsByMessage     = [];
+$reactionsByMessage       = [];
+$conversationParticipants = [];
+$availableUsersForAdd     = [];       // ← кого можно добавить в группу
+$totalUnread              = 0;
+$headerTitle              = 'Выберите чат';
+$headerAvatar             = 'images/андре.jpg';
+$isGroupChat              = false;
+$peerName                 = 'Выберите чат';
+$peerAvatar               = 'images/андре.jpg';
 
 if ($currentUser) {
+    // ===== СПИСОК ЧАТОВ =====
     $chats = get_user_chats($pdo, (int) $currentUser['id']);
-    // Активный чат — ТОЛЬКО если явно передан ?chat_id
-    $activeChatId = isset($_GET['chat_id']) ? (int) $_GET['chat_id'] : null;
-    // Мобильная версия показывает чат, только если пользователь явно выбрал собеседника
-    $showChatOnMobile = isset($_GET['chat_id']);
-    // Если пользователь открыл чат — помечаем его прочитанным
-    if ($activeChatId && $currentUser) {
-        mark_conversation_as_read($pdo, $activeChatId, (int)$currentUser['id']);
-    }
-    // Считаем общее количество непрочитанных (ПОСЛЕ пометки прочитанным!)
-    $totalUnread = $currentUser ? count_total_unread($pdo, (int)$currentUser['id']) : 0;
 
+    // ===== АКТИВНЫЙ ЧАТ =====
+    $activeChatId     = isset($_GET['chat_id']) ? (int) $_GET['chat_id'] : null;
+    $showChatOnMobile = isset($_GET['chat_id']);
+
+    // ===== ПОДГОТОВКА МАССИВА ЧАТОВ ДЛЯ HTML =====
+    foreach ($chats as &$chat) {
+        if ($chat['type'] === 'group') {
+            $chat['display_name']   = $chat['group_title'] ?: 'Без названия';
+            $chat['display_avatar'] = $chat['group_avatar']; // может быть null
+            $chat['is_group']       = true;
+        } else {
+            $chat['display_name']   = $chat['peer_name'];
+            $chat['display_avatar'] = $userAvatarMap[$chat['peer_id']] ?? 'images/андре.jpg';
+            $chat['is_group']       = false;
+        }
+    }
+    unset($chat);
+
+    // ===== НАХОДИМ АКТИВНЫЙ ЧАТ =====
     if ($activeChatId) {
-        $messages     = get_chat_messages($pdo, $activeChatId, null, 50);
-        // Реакции ко всем сообщениям одним запросом
-        $reactionsByMessage = [];
+        foreach ($chats as $c) {
+            if ($c['conversation_id'] == $activeChatId) {
+                $activeChat = $c;
+                break;
+            }
+        }
+    }
+
+    if ($activeChat) {
+        $headerTitle  = $activeChat['display_name'];
+        $headerAvatar = $activeChat['display_avatar'] ?? 'images/андре.jpg';
+        $isGroupChat  = $activeChat['is_group'];
+        $peerName     = $activeChat['display_name'];
+        $peerAvatar   = $activeChat['display_avatar'] ?? 'images/андре.jpg';
+    }
+
+    // ===== ПОМЕЧАЕМ ЧАТ ПРОЧИТАННЫМ =====
+    if ($activeChatId) {
+        mark_conversation_as_read($pdo, $activeChatId, (int) $currentUser['id']);
+    }
+
+    // ===== НЕПРОЧИТАННЫЕ =====
+    $totalUnread = count_total_unread($pdo, (int) $currentUser['id']);
+
+    // ===== ДАННЫЕ АКТИВНОГО ЧАТА =====
+    if ($activeChatId) {
+        // Участники
+        $conversationParticipants = get_conversation_participants($pdo, $activeChatId);
+
+        // Кого можно добавить в группу (всех, кого ещё нет в чате)
+        if ($isGroupChat) {
+            $existingIds = array_column($conversationParticipants, 'id');
+            $availableUsersForAdd = array_values(array_filter(
+                $allUsers,
+                fn($u) => !in_array($u['id'], $existingIds)
+            ));
+        }
+
+        // Сообщения
+        $messages = get_chat_messages($pdo, $activeChatId, null, 50);
+
+        // Реакции ко всем сообщениям
         if (!empty($messages)) {
             $reactionsByMessage = get_reactions_for_messages(
                 $pdo,
                 array_column($messages, 'id'),
-                (int)$currentUser['id']
+                (int) $currentUser['id']
             );
         }
-        $last_media   = get_chat_media($pdo, $activeChatId, 9);
-        $last_audio   = get_chat_audio($pdo, $activeChatId, 4);
-        $all_media    = get_chat_media($pdo, $activeChatId, 9999);
-        $all_audio    = get_chat_audio($pdo, $activeChatId, 9999);
 
-        // Вложения ко всем сообщениям одним запросом
+        // Медиа и аудио
+        $last_media = get_chat_media($pdo, $activeChatId, 9);
+        $last_audio = get_chat_audio($pdo, $activeChatId, 4);
+        $all_media  = get_chat_media($pdo, $activeChatId, 9999);
+        $all_audio  = get_chat_audio($pdo, $activeChatId, 9999);
+
+        // Вложения
         if (!empty($messages)) {
             $msgIds = array_column($messages, 'id');
             $allAttachments = get_attachments_for_messages($pdo, $msgIds);
             foreach ($allAttachments as $att) {
                 $attachmentsByMessage[$att['message_id']][] = $att;
-            }
-        }
-
-        // Имя собеседника для шапки
-        foreach ($chats as $chat) {
-            if ($chat['conversation_id'] == $activeChatId) {
-                $peerName = $chat['peer_name'];
-                $peerAvatar = $userAvatarMap[$chat['peer_id'] ?? 0] ?? 'images/андре.jpg';
-                break;
             }
         }
     }
@@ -176,6 +223,7 @@ if ($currentUser) {
                 <div class="dropdown">
                     <button id="dropdownBtn" class="dropdown-btn"><img src="images/More.png" alt="троеточие"></button>
                     <div id="dropdownMenu" class="dropdown-menu">
+                        <a href="#" class="dropdown-item" data-value="create-group" id="createGroupLink">Создать группу</a>
                         <a href="#" class="dropdown-item" data-value="action1">Детали чата</a>
                         <a href="index.php?action=logout" class="dropdown-item" data-value="action2">Выход</a>
                     </div>
@@ -199,18 +247,35 @@ if ($currentUser) {
                         <?php foreach ($chats as $chat): ?>
                             <li class="chat-item <?= $chat['conversation_id'] == $activeChatId ? 'active' : '' ?>">
                                 <a href="?chat_id=<?= $chat['conversation_id'] ?>" style="display:flex; align-items:center; gap:12px; width:100%; text-decoration:none; color:inherit;">
-                                    <img src="<?= $userAvatarMap[$chat['peer_id'] ?? 0] ?? 'images/андре.jpg' ?>" alt="<?= htmlspecialchars($chat['peer_name']) ?>" class="avatar">
-                                    <span class="status <?= $chat['peer_is_online'] ? 'status-online' : '' ?>"></span>
+                                    <?php if ($chat['is_group']): ?>
+                                        <?php if ($chat['display_avatar']): ?>
+                                            <img src="<?= htmlspecialchars($chat['display_avatar']) ?>" alt="" class="avatar">
+                                        <?php else: ?>
+                                            <div class="avatar group-avatar-placeholder">👥</div>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <img src="<?= $chat['display_avatar'] ?>" alt="<?= htmlspecialchars($chat['display_name']) ?>" class="avatar">
+                                        <span class="status <?= $chat['peer_is_online'] ? 'status-online' : '' ?>"></span>
+                                    <?php endif; ?>
+
                                     <div class="chat-info">
-                                        <h3><?= htmlspecialchars($chat['peer_name']) ?></h3>
+                                        <h3><?= htmlspecialchars($chat['display_name']) ?></h3>
                                         <p>
                                             <?php
-                                            // Превью последнего сообщения
                                             if (empty($chat['last_message_text']) && empty($chat['last_message_sender_id'])) {
                                                 echo 'Нет сообщений';
                                             } elseif ($chat['last_message_is_deleted']) {
                                                 echo '<i>Сообщение удалено</i>';
                                             } else {
+                                                // Для групп — префикс "Имя: "
+                                                if ($chat['is_group'] && $chat['last_message_sender_name']) {
+                                                    $prefix = ($chat['last_message_sender_id'] == $currentUser['id'])
+                                                        ? 'Вы'
+                                                        : htmlspecialchars($chat['last_message_sender_name']);
+                                                    echo $prefix . ': ';
+                                                } elseif ($chat['last_message_sender_id'] == $currentUser['id']) {
+                                                    echo 'Вы: ';
+                                                }
                                                 echo htmlspecialchars($chat['last_message_text'] ?? '');
                                             }
                                             ?>
@@ -226,57 +291,114 @@ if ($currentUser) {
 
         <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА -->
         <main class="chat-main">
+
             <header class="chat-header">
                 <button class="back-btn" id="backBtn">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M15 18l-6-6 6-6" />
                     </svg>
                 </button>
+                <?php if ($activeChatId && $activeChat): ?>
+                    <div class="chat-header-avatar">
+                        <?php
+                        $activeChat = null;
+                        foreach ($chats as $c) {
+                            if ($c['conversation_id'] == $activeChatId) {
+                                $activeChat = $c;
+                                break;
+                            }
+                        }
+                        $headerTitle  = $activeChat ? $activeChat['display_name'] : $peerName;
+                        $headerAvatar = $activeChat ? $activeChat['display_avatar'] : $peerAvatar;
+                        $isGroupChat  = $activeChat ? $activeChat['is_group'] : false;
+                        ?>
 
-                <div class="chat-header-avatar">
-                    <?php if ($activeChatId): ?>
-                        <img src="<?= $peerAvatar ?>" alt="<?= htmlspecialchars($peerName) ?>">
-                        <h1><?= htmlspecialchars($peerName) ?></h1>
-                    <?php endif; ?>
-                </div>
+                        <?php if ($isGroupChat): ?>
+                            <?php if ($headerAvatar): ?>
+                                <img src="<?= htmlspecialchars($headerAvatar) ?>" alt="<?= htmlspecialchars($headerTitle) ?>">
+                            <?php else: ?>
+                                <div class="group-avatar-icon">👥</div>
+                            <?php endif; ?>
+                            <h1><?= htmlspecialchars($headerTitle) ?></h1>
+                        <?php else: ?>
+                            <img src="<?= $headerAvatar ?>" alt="<?= htmlspecialchars($headerTitle) ?>">
+                            <h1><?= htmlspecialchars($headerTitle) ?></h1>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
                 <div class="chat-controls">
                     <img src="images/Video Call.png" alt="Видио">
                     <img src="images/Ringer Volume.png" alt="Звонок">
                     <img src="images/Gallery.png" alt="Галерея">
                     <img src="images/Files.png" alt="Файл">
                 </div>
+
                 <div class="group-avatars">
-                    <img src="images/кенни.jpg" alt="аватар участника">
-                    <img src="images/андре.jpg" alt="аватар участника">
-                    <span>+8</span>
+                    <?php if ($isGroupChat): ?>
+                        <button type="button"
+                            class="add-participant-btn"
+                            id="addParticipantBtn"
+                            title="Добавить участника">
+                            +
+                        </button>
+                    <?php endif; ?>
+                    <?php if ($isGroupChat):
+                        $others = array_filter($conversationParticipants, fn($p) => $p['id'] != $currentUser['id']);
+                        $others = array_values($others);
+                        $totalOthers = count($others);
+                        $show = array_slice($others, 0, 2); // максимум 2 аватара
+                        $remaining = $totalOthers - count($show);
+
+                        foreach ($show as $p): ?>
+                            <img src="<?= $userAvatarMap[$p['id']] ?? 'images/андре.jpg' ?>"
+                                alt="<?= htmlspecialchars($p['username']) ?>"
+                                title="<?= htmlspecialchars($p['username']) ?>">
+                        <?php endforeach; ?>
+
+                        <?php if ($remaining > 0): ?>
+                            <button type="button"
+                                class="group-avatars-more"
+                                id="showParticipantsBtn"
+                                title="Показать всех участников">
+                                +<?= $remaining ?>
+                            </button>
+                        <?php endif; ?>
+                    <?php endif; ?>
                 </div>
             </header>
 
             <div class="message-feed" aria-live="polite" id="messageFeed">
                 <?php foreach ($messages as $msg): ?>
-                    <div class="message <?= $msg['sender_id'] == $currentUser['id'] ? 'outgoing' : 'incoming' ?>" data-id="<?= $msg['id'] ?>">
-                        <img src="<?= $userAvatarMap[$msg['sender_id']] ?? 'images/андре.jpg' ?>" alt="аватар">
-                        <p><?= $msg['is_deleted'] ? '<i>Сообщение удалено</i>' : htmlspecialchars($msg['text_content']) ?></p>
-
-                        <?php if (!empty($attachmentsByMessage[$msg['id']])): ?>
-                            <?php foreach ($attachmentsByMessage[$msg['id']] as $att): ?>
-                                <?php if ($att['file_type'] === 'image'): ?>
-                                    <img src="<?= htmlspecialchars($att['storage_key']) ?>" alt="медиа" style="position:static; display:block; max-width:200px; margin-top:8px; border-radius:10px;">
-                                <?php elseif ($att['file_type'] === 'audio'): ?>
-                                    <audio controls src="<?= htmlspecialchars($att['storage_key']) ?>" style="display:block; margin-top:8px; max-width:250px;"></audio>
-                                <?php endif; ?>
-                            <?php endforeach; ?>
-                        <?php endif; ?>
-
-                        <div class="message-reaction">
-                            <?php foreach ($reactionsByMessage[$msg['id']] ?? [] as $emoji => $data): ?>
-                                <span class="reaction <?= $data['is_own'] ? 'own' : '' ?>"
-                                    data-emoji="<?= htmlspecialchars($emoji) ?>">
-                                    <?= htmlspecialchars($emoji) ?><?= $data['count'] > 1 ? ' ' . $data['count'] : '' ?>
-                                </span>
-                            <?php endforeach; ?>
+                    <?php if ($msg['type'] === 'system'): ?>
+                        <div class="message system-message" data-id="<?= $msg['id'] ?>">
+                            <p><?= htmlspecialchars($msg['text_content']) ?></p>
                         </div>
-                    </div>
+                    <?php else: ?>
+
+                        <div class="message <?= $msg['sender_id'] == $currentUser['id'] ? 'outgoing' : 'incoming' ?>" data-id="<?= $msg['id'] ?>">
+                            <img src="<?= $userAvatarMap[$msg['sender_id']] ?? 'images/андре.jpg' ?>" alt="аватар">
+                            <p><?= $msg['is_deleted'] ? '<i>Сообщение удалено</i>' : htmlspecialchars($msg['text_content']) ?></p>
+
+                            <?php if (!empty($attachmentsByMessage[$msg['id']])): ?>
+                                <?php foreach ($attachmentsByMessage[$msg['id']] as $att): ?>
+                                    <?php if ($att['file_type'] === 'image'): ?>
+                                        <img src="<?= htmlspecialchars($att['storage_key']) ?>" alt="медиа" style="position:static; display:block; max-width:200px; margin-top:8px; border-radius:10px;">
+                                    <?php elseif ($att['file_type'] === 'audio'): ?>
+                                        <audio controls src="<?= htmlspecialchars($att['storage_key']) ?>" style="display:block; margin-top:8px; max-width:250px;"></audio>
+                                    <?php endif; ?>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+
+                            <div class="message-reaction">
+                                <?php foreach ($reactionsByMessage[$msg['id']] ?? [] as $emoji => $data): ?>
+                                    <span class="reaction <?= $data['is_own'] ? 'own' : '' ?>"
+                                        data-emoji="<?= htmlspecialchars($emoji) ?>">
+                                        <?= htmlspecialchars($emoji) ?><?= $data['count'] > 1 ? ' ' . $data['count'] : '' ?>
+                                    </span>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                    <?php endif; ?>
                 <?php endforeach; ?>
 
                 <?php if (empty($messages)): ?>
@@ -405,6 +527,142 @@ if ($currentUser) {
                     <li><button></button><?= htmlspecialchars(basename($a['storage_key'], '.mp3')) ?></li>
                 <?php endforeach; ?>
             </ul>
+        </div>
+    </div>
+    <div id="addParticipantModal" class="modal">
+        <div class="modal-content">
+            <span class="close-modal" id="closeAddParticipantModal">&times;</span>
+            <h2>Добавить участника</h2>
+
+            <?php
+            $existingIds = array_column($conversationParticipants, 'id');
+            $available = array_filter($allUsers, fn($u) => !in_array($u['id'], $existingIds));
+            ?>
+
+            <?php if (empty($available)): ?>
+                <p style="color:#999;">Все пользователи уже в чате</p>
+            <?php else: ?>
+                <div class="participants-list">
+                    <?php foreach ($available as $u): ?>
+                        <label class="participant-item">
+                            <input type="checkbox" name="participant[]" value="<?= $u['id'] ?>">
+                            <img src="<?= $userAvatarMap[$u['id']] ?? 'images/андре.jpg' ?>"
+                                alt="<?= htmlspecialchars($u['username']) ?>" class="participant-avatar">
+                            <span><?= htmlspecialchars($u['username']) ?></span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+                <button id="addParticipantSubmit" class="btn-primary">Добавить</button>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО: СОЗДАНИЕ ГРУППЫ -->
+    <div id="createGroupModal" class="modal">
+        <div class="modal-content">
+            <span class="close-modal" id="closeCreateGroupModal">&times;</span>
+            <h2>Создать группу</h2>
+
+            <form id="createGroupForm" enctype="multipart/form-data">
+                <!-- Аватар -->
+                <div class="form-row avatar-upload-row">
+                    <div class="group-avatar-preview" id="groupAvatarPreview">
+                        👥
+                    </div>
+                    <label class="file-upload-btn">
+                        Загрузить аватар
+                        <input type="file" id="groupAvatarInput" name="avatar" accept="image/*" hidden>
+                    </label>
+                </div>
+
+                <!-- Название -->
+                <div class="form-row">
+                    <label for="groupTitleInput">Название группы</label>
+                    <input type="text" id="groupTitleInput" name="title" placeholder="Например, Друзья" required maxlength="100">
+                </div>
+
+                <!-- Участники -->
+                <div class="form-row">
+                    <label>Участники</label>
+                    <div class="participants-list">
+                        <?php foreach ($allUsers as $u):
+                            if ($u['id'] == $currentUser['id']) continue; ?>
+                            <label class="participant-item">
+                                <input type="checkbox" name="members[]" value="<?= $u['id'] ?>">
+                                <img src="<?= $userAvatarMap[$u['id']] ?? 'images/андре.jpg' ?>"
+                                    alt="<?= htmlspecialchars($u['username']) ?>" class="participant-avatar">
+                                <span><?= htmlspecialchars($u['username']) ?></span>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-primary" style="width:100%; margin-top:10px;">Создать</button>
+            </form>
+        </div>
+    </div>
+    <!-- МОДАЛЬНОЕ ОКНО: СПИСОК УЧАСТНИКОВ -->
+    <div id="participantsModal" class="modal">
+        <div class="modal-content">
+            <span class="close-modal" id="closeParticipantsModal">&times;</span>
+            <h2>Участники группы</h2>
+
+            <div class="participants-list-full">
+                <?php if (!empty($conversationParticipants)): ?>
+                    <?php foreach ($conversationParticipants as $p): ?>
+                        <div class="participant-row">
+                            <img src="<?= $userAvatarMap[$p['id']] ?? 'images/андре.jpg' ?>"
+                                alt="<?= htmlspecialchars($p['username']) ?>"
+                                class="participant-avatar-lg">
+                            <div class="participant-info">
+                                <strong>
+                                    <?= htmlspecialchars($p['username']) ?>
+                                    <?php if ($p['id'] == $currentUser['id']): ?>
+                                        <small>(вы)</small>
+                                    <?php endif; ?>
+                                </strong>
+                                <span class="participant-status <?= $p['is_online'] ? 'online' : 'offline' ?>">
+                                    <?= $p['is_online'] ? 'в сети' : 'не в сети' ?>
+                                </span>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <p style="color:#999;">Участники не найдены</p>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+    <!-- МОДАЛЬНОЕ ОКНО: ДОБАВИТЬ УЧАСТНИКА -->
+    <div id="addParticipantsModal" class="modal">
+        <div class="modal-content">
+            <span class="close-modal" id="closeAddParticipantsModal">&times;</span>
+            <h2>Добавить участников</h2>
+
+            <?php if (empty($availableUsersForAdd)): ?>
+                <p style="color:#999; padding:20px 0;">Все пользователи уже в группе</p>
+            <?php else: ?>
+                <div class="participants-list-full" style="max-height:350px;">
+                    <?php foreach ($availableUsersForAdd as $u): ?>
+                        <label class="participant-row" style="cursor:pointer;">
+                            <input type="checkbox" name="new_member[]" value="<?= $u['id'] ?>" style="width:18px; height:18px; accent-color:#0ea5e9;">
+                            <img src="<?= $userAvatarMap[$u['id']] ?? 'images/андре.jpg' ?>"
+                                alt="<?= htmlspecialchars($u['username']) ?>"
+                                class="participant-avatar-lg">
+                            <div class="participant-info">
+                                <strong><?= htmlspecialchars($u['username']) ?></strong>
+                            </div>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+
+                <button type="button"
+                    id="submitAddParticipants"
+                    class="btn-primary"
+                    style="width:100%; margin-top:15px;">
+                    Добавить выбранных
+                </button>
+            <?php endif; ?>
         </div>
     </div>
     <script>

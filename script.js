@@ -9,6 +9,248 @@ document.addEventListener("DOMContentLoaded", () => {
         // Возвращаемся к чистому URL без ?chat_id
         window.location.href = 'index.php';
     });
+    // ===== СОЗДАНИЕ ГРУППЫ =====
+    const createGroupLink  = document.getElementById('createGroupLink');
+    const createGroupModal = document.getElementById('createGroupModal');
+    const closeCreateModal = document.getElementById('closeCreateGroupModal');
+    const createGroupForm  = document.getElementById('createGroupForm');
+    const avatarInput      = document.getElementById('groupAvatarInput');
+    const avatarPreview    = document.getElementById('groupAvatarPreview');
+
+    if (createGroupLink && createGroupModal) {
+        // Открытие
+        createGroupLink.addEventListener('click', (e) => {
+            e.preventDefault();
+            // Закрываем dropdown
+            document.getElementById('dropdownMenu')?.classList.remove('show');
+            createGroupModal.classList.add('show');
+        });
+        
+        // Закрытие
+        closeCreateModal?.addEventListener('click', () => {
+            createGroupModal.classList.remove('show');
+        });
+        window.addEventListener('click', (e) => {
+            if (e.target === createGroupModal) {
+                createGroupModal.classList.remove('show');
+            }
+        });
+    }
+
+    // Превью аватара
+    if (avatarInput && avatarPreview) {
+        avatarInput.addEventListener('change', () => {
+            const file = avatarInput.files[0];
+            if (!file) return;
+            
+            if (file.size > 5 * 1024 * 1024) {
+                alert('Аватар больше 5 МБ');
+                avatarInput.value = '';
+                return;
+            }
+            
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                avatarPreview.innerHTML = `<img src="${e.target.result}" alt="Аватар">`;
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    // Отправка формы
+    if (createGroupForm) {
+        createGroupForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const title = document.getElementById('groupTitleInput').value.trim();
+            const checked = Array.from(
+                createGroupForm.querySelectorAll('input[name="members[]"]:checked')
+            ).map(i => i.value);
+            
+            if (!title) { alert('Укажите название'); return; }
+            if (checked.length === 0) { alert('Выберите хотя бы одного участника'); return; }
+            
+            const formData = new FormData();
+            formData.append('title', title);
+            checked.forEach(id => formData.append('members[]', id));
+            if (avatarInput?.files[0]) {
+                formData.append('avatar', avatarInput.files[0]);
+            }
+            
+            const submitBtn = createGroupForm.querySelector('button[type="submit"]');
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Создание...';
+            
+            try {
+                const r = await fetch('api/create_group.php', {
+                    method: 'POST',
+                    body: formData
+                });
+                const result = await r.json();
+                
+                if (result.success) {
+                    // Переходим в новую группу
+                    window.location.href = `index.php?chat_id=${result.conversation_id}`;
+                } else {
+                    alert('Ошибка: ' + (result.error || 'неизвестно'));
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Создать';
+                }
+            } catch (err) {
+                alert('Ошибка сети: ' + err.message);
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Создать';
+            }
+        });
+    }
+    // ===== ДОБАВЛЕНИЕ УЧАСТНИКА =====
+    const addBtn        = document.getElementById('addParticipantBtn');
+    const addModal      = document.getElementById('addParticipantModal');
+    const closeAddModal = document.getElementById('closeAddParticipantModal');
+    const submitAdd     = document.getElementById('addParticipantSubmit');
+
+    if (addBtn && addModal) {
+        addBtn.addEventListener('click', () => {
+            addModal.classList.add('show');
+        });
+    }
+    if (closeAddModal) {
+        closeAddModal.addEventListener('click', () => {
+            addModal.classList.remove('show');
+        });
+    }
+    window.addEventListener('click', (e) => {
+        if (e.target === addModal) addModal.classList.remove('show');
+    });
+
+    if (submitAdd) {
+        submitAdd.addEventListener('click', async () => {
+            const checked = Array.from(
+                addModal.querySelectorAll('input[name="participant[]"]:checked')
+            ).map(i => parseInt(i.value));
+
+            if (checked.length === 0) {
+                alert('Выберите хотя бы одного участника');
+                return;
+            }
+
+            const convId = document.querySelector('input[name="conversation_id"]')?.value;
+            if (!convId) return;
+
+            try {
+                const r = await fetch('api/add_participant.php', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        conversation_id: parseInt(convId),
+                        user_ids: checked
+                    })
+                });
+                const result = await r.json();
+                
+                if (result.success) {
+                    addModal.classList.remove('show');
+                    // Перезагрузка, чтобы обновить состав участников и системное сообщение
+                    window.location.reload();
+                } else {
+                    alert('Ошибка: ' + (result.error || 'неизвестно'));
+                }
+            } catch (err) {
+                alert('Ошибка сети: ' + err.message);
+            }
+        });
+    }
+    // ===== МОДАЛКА: СПИСОК УЧАСТНИКОВ =====
+    const showParticipantsBtn  = document.getElementById('showParticipantsBtn');
+    const participantsModal    = document.getElementById('participantsModal');
+    const closeParticipantsBtn = document.getElementById('closeParticipantsModal');
+
+    if (showParticipantsBtn && participantsModal) {
+        showParticipantsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            participantsModal.classList.add('show');
+        });
+    }
+
+    if (closeParticipantsBtn) {
+        closeParticipantsBtn.addEventListener('click', () => {
+            participantsModal.classList.remove('show');
+        });
+    }
+
+    window.addEventListener('click', (e) => {
+        if (e.target === participantsModal) {
+            participantsModal.classList.remove('show');
+        }
+    });
+    // ===== ДОБАВЛЕНИЕ УЧАСТНИКОВ В ГРУППУ =====
+    const addParticipantBtn  = document.getElementById('addParticipantBtn');
+    const addParticipantsModal = document.getElementById('addParticipantsModal');
+    const closeAddParticipantsBtn = document.getElementById('closeAddParticipantsModal');
+    const submitAddParticipantsBtn = document.getElementById('submitAddParticipants');
+
+    if (addParticipantBtn && addParticipantsModal) {
+        addParticipantBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            addParticipantsModal.classList.add('show');
+        });
+    }
+
+    if (closeAddParticipantsBtn) {
+        closeAddParticipantsBtn.addEventListener('click', () => {
+            addParticipantsModal.classList.remove('show');
+        });
+    }
+
+    window.addEventListener('click', (e) => {
+        if (e.target === addParticipantsModal) {
+            addParticipantsModal.classList.remove('show');
+        }
+    });
+
+    if (submitAddParticipantsBtn) {
+        submitAddParticipantsBtn.addEventListener('click', async () => {
+            const checked = Array.from(
+                addParticipantsModal.querySelectorAll('input[name="new_member[]"]:checked')
+            ).map(i => parseInt(i.value));
+
+            if (checked.length === 0) {
+                alert('Выберите хотя бы одного участника');
+                return;
+            }
+
+            const convId = document.querySelector('input[name="conversation_id"]')?.value;
+            if (!convId) return;
+
+            submitAddParticipantsBtn.disabled = true;
+            submitAddParticipantsBtn.textContent = 'Добавление...';
+
+            try {
+                const r = await fetch('api/add_participants.php', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        conversation_id: parseInt(convId),
+                        user_ids: checked
+                    })
+                });
+                const result = await r.json();
+
+                if (result.success) {
+                    addParticipantsModal.classList.remove('show');
+                    window.location.reload();
+                } else {
+                    alert('Ошибка: ' + (result.error || 'неизвестно'));
+                    submitAddParticipantsBtn.disabled = false;
+                    submitAddParticipantsBtn.textContent = 'Добавить выбранных';
+                }
+            } catch (err) {
+                alert('Ошибка сети: ' + err.message);
+                submitAddParticipantsBtn.disabled = false;
+                submitAddParticipantsBtn.textContent = 'Добавить выбранных';
+            }
+        });
+    }
 }
 
     // --- 2. Выпадающее меню и Панель деталей ---
@@ -354,3 +596,4 @@ function addFileMessageToFeed(data) {
     feed.appendChild(div);
     feed.scrollTop = feed.scrollHeight;
 }
+

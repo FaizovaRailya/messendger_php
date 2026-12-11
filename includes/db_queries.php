@@ -10,27 +10,35 @@ function get_user_chats(PDO $pdo, int $userId): array
         SELECT 
             c.id AS conversation_id,
             c.type,
+            c.title AS group_title,
+            c.avatar_key AS group_avatar,
             c.last_message_at,
             cp.last_read_message_id,
-            peer_u.id AS peer_id,
-            peer_u.username AS peer_name,
-            peer_u.is_online AS peer_is_online,
+            CASE WHEN c.type = 'direct' THEN peer_u.id END AS peer_id,
+            CASE WHEN c.type = 'direct' THEN peer_u.username END AS peer_name,
+            CASE WHEN c.type = 'direct' THEN peer_u.is_online END AS peer_is_online,
+            (SELECT COUNT(*) FROM conversation_participants 
+             WHERE conversation_id = c.id) AS participants_count,
             lm.text_content   AS last_message_text,
             lm.sender_id      AS last_message_sender_id,
-            lm.is_deleted     AS last_message_is_deleted
+            lm.is_deleted     AS last_message_is_deleted,
+            lm_sender.username AS last_message_sender_name
         FROM conversations c
         JOIN conversation_participants cp 
             ON c.id = cp.conversation_id AND cp.user_id = :user_id_1
-        JOIN conversation_participants peer_cp 
-            ON c.id = peer_cp.conversation_id AND peer_cp.user_id != :user_id_2
-        JOIN users peer_u 
-            ON peer_cp.user_id = peer_u.id
+        LEFT JOIN conversation_participants peer_cp 
+            ON c.id = peer_cp.conversation_id 
+            AND peer_cp.user_id != :user_id_2 
+            AND c.type = 'direct'
+        LEFT JOIN users peer_u ON peer_cp.user_id = peer_u.id
         LEFT JOIN messages lm ON lm.id = (
             SELECT m.id FROM messages m
             WHERE m.conversation_id = c.id
+                AND m.type != 'system'
             ORDER BY m.created_at DESC
             LIMIT 1
         )
+        LEFT JOIN users lm_sender ON lm.sender_id = lm_sender.id
         ORDER BY c.last_message_at DESC
     ";
     $stmt = $pdo->prepare($sql);
@@ -374,4 +382,204 @@ function get_reactions_for_messages(PDO $pdo, array $messageIds, int $currentUse
         }
     }
     return $result;
+}
+
+/**
+ * Список участников диалога
+ */
+function get_conversation_participants(PDO $pdo, int $conversationId): array
+{
+    $sql = "
+        SELECT u.id, u.username, u.is_online
+        FROM conversation_participants cp
+        JOIN users u ON cp.user_id = u.id
+        WHERE cp.conversation_id = :conv_id
+        ORDER BY u.username
+    ";
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute(['conv_id' => $conversationId]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Добавляет участников в диалог.
+ * Если диалог был direct — превращает в group.
+ * Создаёт системное сообщение о добавлении.
+ * Возвращает имена добавленных.
+ */
+function add_participants_to_conversation(
+    PDO $pdo,
+    int $conversationId,
+    array $userIds,
+    int $addedByUserId
+): array {
+    $pdo->beginTransaction();
+    try {
+        // Проверка: инициатор — участник чата
+        $stmt = $pdo->prepare("
+            SELECT 1 FROM conversation_participants 
+            WHERE conversation_id = :conv AND user_id = :user
+        ");
+        $stmt->execute(['conv' => $conversationId, 'user' => $addedByUserId]);
+        if (!$stmt->fetch()) {
+            throw new Exception('Вы не участник этого чата');
+        }
+
+        // Кто уже есть
+        $stmt = $pdo->prepare("
+            SELECT user_id FROM conversation_participants WHERE conversation_id = :conv
+        ");
+        $stmt->execute(['conv' => $conversationId]);
+        $existing = array_map('intval', array_column($stmt->fetchAll(), 'user_id'));
+
+        $toAdd = array_values(array_diff($userIds, $existing));
+        if (empty($toAdd)) {
+            $pdo->commit();
+            return [];
+        }
+
+        // Превращаем direct → group
+        $stmt = $pdo->prepare("
+            UPDATE conversations 
+            SET type = 'group', direct_key = NULL 
+            WHERE id = :conv AND type = 'direct'
+        ");
+        $stmt->execute(['conv' => $conversationId]);
+
+        // Добавляем участников + собираем имена
+        $insertStmt = $pdo->prepare("
+            INSERT IGNORE INTO conversation_participants (conversation_id, user_id)
+            VALUES (:conv, :user)
+        ");
+        $nameStmt = $pdo->prepare("SELECT username FROM users WHERE id = :id");
+
+        $addedNames = [];
+        foreach ($toAdd as $uid) {
+            $insertStmt->execute(['conv' => $conversationId, 'user' => $uid]);
+            $nameStmt->execute(['id' => $uid]);
+            $name = $nameStmt->fetchColumn();
+            if ($name) $addedNames[] = $name;
+        }
+
+        // Системное сообщение
+        if (!empty($addedNames)) {
+            $actorStmt = $pdo->prepare("SELECT username FROM users WHERE id = :id");
+            $actorStmt->execute(['id' => $addedByUserId]);
+            $actorName = $actorStmt->fetchColumn();
+
+            $text = $actorName . ' добавил(а): ' . implode(', ', $addedNames);
+
+            $msgStmt = $pdo->prepare("
+                INSERT INTO messages 
+                    (conversation_id, sender_id, type, text_content, client_msg_id)
+                VALUES (:conv, :sender, 'system', :text, :cid)
+            ");
+            $msgStmt->execute([
+                'conv'   => $conversationId,
+                'sender' => $addedByUserId,
+                'text'   => $text,
+                'cid'    => 'sys_' . uniqid(),
+            ]);
+        }
+
+        $pdo->commit();
+        return $addedNames;
+    } catch (Exception $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * Создаёт групповой диалог.
+ * Возвращает ID созданного conversation.
+ */
+function create_group_conversation(
+    PDO $pdo,
+    int $creatorId,
+    string $title,
+    array $memberIds,
+    ?string $avatarKey = null
+): int {
+    $title = trim($title);
+    if ($title === '' || mb_strlen($title) > 100) {
+        throw new Exception('Название группы должно быть от 1 до 100 символов');
+    }
+
+    $memberIds = array_values(array_unique(array_map('intval', $memberIds)));
+    // Создатель всегда участник — добавляем, если его нет
+    if (!in_array($creatorId, $memberIds, true)) {
+        $memberIds[] = $creatorId;
+    }
+    // Минимум 2 участника (создатель + хотя бы 1)
+    if (count($memberIds) < 2) {
+        throw new Exception('В группе должно быть минимум 2 участника');
+    }
+
+    // Проверим, что все user_id существуют
+    $placeholders = implode(',', array_fill(0, count($memberIds), '?'));
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE id IN ($placeholders)");
+    $stmt->execute($memberIds);
+    if ((int)$stmt->fetchColumn() !== count($memberIds)) {
+        throw new Exception('Один или несколько пользователей не найдены');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        // Создаём группу
+        $stmt = $pdo->prepare("
+            INSERT INTO conversations (type, title, avatar_key, last_message_at)
+            VALUES ('group', :title, :avatar, NOW())
+        ");
+        $stmt->execute([
+            'title'  => $title,
+            'avatar' => $avatarKey,
+        ]);
+        $convId = (int)$pdo->lastInsertId();
+
+        // Добавляем всех участников
+        $insertStmt = $pdo->prepare("
+            INSERT INTO conversation_participants (conversation_id, user_id)
+            VALUES (:conv, :user)
+        ");
+        foreach ($memberIds as $uid) {
+            $insertStmt->execute(['conv' => $convId, 'user' => $uid]);
+        }
+
+        // Системное сообщение
+        $stmt = $pdo->prepare("SELECT username FROM users WHERE id = :id");
+        $stmt->execute(['id' => $creatorId]);
+        $creatorName = $stmt->fetchColumn() ?: 'Пользователь';
+
+        $sysStmt = $pdo->prepare("
+            INSERT INTO messages (conversation_id, sender_id, type, text_content, client_msg_id)
+            VALUES (:conv, :sender, 'system', :text, :cid)
+        ");
+        $sysStmt->execute([
+            'conv'   => $convId,
+            'sender' => $creatorId,
+            'text'   => $creatorName . ' создал(а) группу «' . $title . '»',
+            'cid'    => 'sys_' . uniqid('', true),
+        ]);
+
+        $pdo->commit();
+        return $convId;
+    } catch (Exception $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/**
+ * Получает данные диалога (для шапки/списка)
+ */
+function get_conversation_by_id(PDO $pdo, int $conversationId): ?array
+{
+    $stmt = $pdo->prepare("
+        SELECT id, type, title, avatar_key, last_message_at 
+        FROM conversations 
+        WHERE id = :id
+    ");
+    $stmt->execute(['id' => $conversationId]);
+    return $stmt->fetch() ?: null;
 }
